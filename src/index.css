@@ -1,0 +1,60 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+@theme {
+  --font-sans: "Sora", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-error: #ffb4ab;
+  --color-surface: #10131a;
+  --color-background: #10131a;
+  --color-primary: #dbfcff;
+  --color-secondary: #ddb7ff;
+  --color-tertiary: #fff4df;
+  
+  --color-primary-container: #00f0ff;
+  --color-secondary-container: #6f00be;
+  --color-tertiary-container: #ffd546;
+
+  --color-on-background: #e1e2eb;
+  --color-on-surface: #e1e2eb;
+  --color-on-surface-variant: #b9cacb;
+  
+  --color-surface-container: #1d2026;
+  --color-surface-container-low: #191c22;
+  --color-surface-container-high: #272a31;
+  --color-surface-container-highest: #32353c;
+  --color-surface-container-lowest: #0b0e14;
+  
+  --color-outline: #849495;
+  --color-outline-variant: #3b494b;
+
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+}
+
+@layer utilities {
+  .glass-card {
+    background: rgba(29, 32, 38, 0.6);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(132, 148, 149, 0.2);
+    border-bottom-color: rgba(0, 240, 255, 0.3);
+    border-right-color: rgba(0, 240, 255, 0.3);
+  }
+  .neon-glow {
+    box-shadow: 0 0 12px -2px rgba(0, 240, 255, 0.4);
+  }
+  .timeline-gradient {
+    background: linear-gradient(180deg, #6f00be 0%, #00f0ff 100%);
+  }
+  .text-glow {
+    text-shadow: 0 0 10px rgba(0, 240, 255, 0.4);
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}

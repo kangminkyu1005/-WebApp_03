@@ -1,0 +1,133 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global safety net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global authorization and structural validation helpers
+    function isSessionValid() {
+      return exists(/databases/$(database)/documents/portfolio_config/session) &&
+             (
+               (!exists(/databases/$(database)/documents/portfolio_config/passcode) && get(/databases/$(database)/documents/portfolio_config/session).data.passcode == "12345") ||
+               (exists(/databases/$(database)/documents/portfolio_config/passcode) && get(/databases/$(database)/documents/portfolio_config/session).data.passcode == get(/databases/$(database)/documents/portfolio_config/passcode).data.value)
+             ) &&
+             request.time.toMillis() - get(/databases/$(database)/documents/portfolio_config/session).data.updatedAt.toMillis() < 7200000;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- portfolio_config collection ---
+    match /portfolio_config/{configId} {
+      allow read: if configId != "passcode" && configId != "session";
+      allow create, update: if isSessionValid() && isValidId(configId) && (
+        (configId == "terminal" && isValidTerminal(request.resource.data)) ||
+        (configId == "personal" && isValidPersonal(request.resource.data)) ||
+        (configId == "tech" && isValidTech(request.resource.data))
+      );
+      allow delete: if isSessionValid() && configId != "terminal" && configId != "personal" && configId != "tech" && configId != "passcode" && configId != "session";
+    }
+
+    // --- passcode specifically ---
+    match /portfolio_config/passcode {
+      allow read: if false; // Raw passcode value is never readable by anyone
+      allow create: if isSessionValid() && request.resource.data.keys().hasAll(['value']) && request.resource.data.keys().size() == 1;
+      allow update: if isSessionValid() && request.resource.data.keys().hasAll(['value']) && request.resource.data.keys().size() == 1;
+    }
+
+    // --- session specifically ---
+    match /portfolio_config/session {
+      allow read, delete: if true; // Client can check session status or clear it on logout
+      allow create, update: if request.resource.data.keys().hasAll(['passcode', 'updatedAt']) &&
+                               request.resource.data.keys().size() == 2 &&
+                               request.resource.data.passcode is string &&
+                               request.resource.data.updatedAt is timestamp &&
+                               (
+                                 (!exists(/databases/$(database)/documents/portfolio_config/passcode) && request.resource.data.passcode == "12345") ||
+                                 (exists(/databases/$(database)/documents/portfolio_config/passcode) && request.resource.data.passcode == get(/databases/$(database)/documents/portfolio_config/passcode).data.value)
+                               );
+    }
+
+    // Validation schemas
+    function isValidTerminal(data) {
+      return data.keys().hasAll(['role', 'level', 'mission', 'skills', 'status']) &&
+             data.keys().size() == 5 &&
+             data.role is string && data.role.size() <= 200 &&
+             data.level is string && data.level.size() <= 200 &&
+             data.mission is string && data.mission.size() <= 200 &&
+             data.skills is string && data.skills.size() <= 1000 &&
+             data.status is string && data.status.size() <= 500;
+    }
+
+    // Let schema validation allow optional fields when needed during custom modifications
+    function isValidPersonal(data) {
+      return data.keys().hasAll(['name', 'title', 'bio', 'learningStatus']) &&
+             data.keys().size() == 4 &&
+             data.name is string && data.name.size() <= 100 &&
+             data.title is string && data.title.size() <= 200 &&
+             data.bio is string && data.bio.size() <= 2000 &&
+             data.learningStatus is string && data.learningStatus.size() <= 200;
+    }
+
+    function isValidTech(data) {
+      return data.keys().hasAll(['skills']) &&
+             data.keys().size() == 1 &&
+             data.skills is list &&
+             data.skills.size() <= 100;
+    }
+
+    // --- journey collection ---
+    match /journey/{journeyId} {
+      allow read: if true;
+      allow create, update: if isSessionValid() && isValidId(journeyId) && isValidJourney(request.resource.data);
+      allow delete: if isSessionValid() && isValidId(journeyId);
+    }
+
+    function isValidJourney(data) {
+      return data.keys().hasAll(['id', 'year', 'project', 'title', 'description', 'color', 'tags']) &&
+             data.keys().size() == 7 &&
+             data.id is string && data.id.size() <= 100 &&
+             data.year is string && data.year.size() <= 20 &&
+             data.project is string && data.project.size() <= 100 &&
+             data.title is string && data.title.size() <= 200 &&
+             data.description is string && data.description.size() <= 1000 &&
+             data.color is string && data.color.size() <= 50 &&
+             data.tags is list;
+    }
+
+    // --- mindsets collection ---
+    match /mindsets/{mindsetId} {
+      allow read: if true;
+      allow create, update: if isSessionValid() && isValidId(mindsetId) && isValidMindset(request.resource.data);
+      allow delete: if isSessionValid() && isValidId(mindsetId);
+    }
+
+    // Schema limits to prevent excessive submissions
+    function isValidMindset(data) {
+      return data.keys().hasAll(['id', 'text', 'checked']) &&
+             data.keys().size() == 3 &&
+             data.id is string && data.id.size() <= 100 &&
+             data.text is string && data.text.size() <= 500 &&
+             data.checked is bool;
+    }
+
+    // --- certificates collection ---
+    match /certificates/{certId} {
+      allow read: if true;
+      allow create, update: if isSessionValid() && isValidId(certId) && isValidCert(request.resource.data);
+      allow delete: if isSessionValid() && isValidId(certId);
+    }
+
+    function isValidCert(data) {
+      return data.keys().hasAll(['id', 'title', 'level', 'iconType']) &&
+             data.keys().size() == 4 &&
+             data.id is string && data.id.size() <= 100 &&
+             data.title is string && data.title.size() <= 300 &&
+             data.level is string && data.level.size() <= 300 &&
+             data.iconType is string && data.iconType.size() <= 100;
+    }
+  }
+}

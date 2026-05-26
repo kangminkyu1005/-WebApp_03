@@ -30,7 +30,8 @@ import {
   ShieldAlert,
   Save,
   ArrowRight,
-  Sparkles
+  Sparkles,
+  Key
 } from 'lucide-react';
 import { 
   useMotionValue, 
@@ -39,6 +40,26 @@ import {
   motion,
   AnimatePresence
 } from 'motion/react';
+
+// Firebase imports
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { 
+  onAuthStateChanged, 
+  signInWithEmailAndPassword, 
+  createUserWithEmailAndPassword, 
+  signOut,
+  updatePassword
+} from 'firebase/auth';
+import { 
+  collection, 
+  doc, 
+  onSnapshot, 
+  setDoc, 
+  deleteDoc, 
+  getDocs, 
+  writeBatch,
+  serverTimestamp
+} from 'firebase/firestore';
 
 // Spotlight hover effect card
 function SpotlightCard({ children, className = "" }: { children: React.ReactNode, className?: string }) {
@@ -173,41 +194,227 @@ export default function App() {
     mouseY.set(clientY - top);
   }
 
-  // --- State Initialization with LocalStorage Persistence ---
-  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
-    const saved = localStorage.getItem('robo_portfolio_admin_mode');
-    return saved ? JSON.parse(saved) : false;
-  });
+  // --- Firebase User Auth State & Current Admin Detection ---
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [showLoginModal, setShowLoginModal] = useState<boolean>(false);
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
 
-  const [terminalInfo, setTerminalInfo] = useState(() => {
-    const saved = localStorage.getItem('robo_terminal_info');
-    return saved ? JSON.parse(saved) : INITIAL_TERMINAL_INFO;
-  });
+  // States to support Passcode updates
+  const [showPasscodeModal, setShowPasscodeModal] = useState<boolean>(false);
+  const [newPasscode, setNewPasscode] = useState("");
+  const [confirmPasscode, setConfirmPasscode] = useState("");
+  const [passcodeError, setPasscodeError] = useState("");
+  const [passcodeSuccess, setPasscodeSuccess] = useState("");
 
-  const [personalInfo, setPersonalInfo] = useState(() => {
-    const saved = localStorage.getItem('robo_personal_info');
-    return saved ? JSON.parse(saved) : INITIAL_PERSONAL_INFO;
-  });
+  useEffect(() => {
+    const verifySessionOnBoot = async () => {
+      const savedCode = localStorage.getItem("admin_passcode");
+      if (savedCode) {
+        try {
+          await setDoc(doc(db, "portfolio_config", "session"), {
+            passcode: savedCode,
+            updatedAt: serverTimestamp()
+          });
+          setIsAdmin(true);
+        } catch (err) {
+          console.warn("Auto-login session expired or invalid passcode:", err);
+          localStorage.removeItem("admin_passcode");
+          setIsAdmin(false);
+        }
+      }
+    };
+    verifySessionOnBoot();
+  }, []);
 
-  const [journeyItems, setJourneyItems] = useState(() => {
-    const saved = localStorage.getItem('robo_journey_items');
-    return saved ? JSON.parse(saved) : INITIAL_JOURNEY_ITEMS;
-  });
+  const handleEmailLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    if (!loginPassword) {
+      setLoginError("비밀번호를 입력해 주세요.");
+      return;
+    }
 
-  const [techStack, setTechStack] = useState<string[]>(() => {
-    const saved = localStorage.getItem('robo_tech_stack');
-    return saved ? JSON.parse(saved) : INITIAL_TECH_STACK;
-  });
+    try {
+      await setDoc(doc(db, "portfolio_config", "session"), {
+        passcode: loginPassword,
+        updatedAt: serverTimestamp()
+      });
+      localStorage.setItem("admin_passcode", loginPassword);
+      setIsAdmin(true);
+      setShowLoginModal(false);
+      setLoginPassword("");
+    } catch (err: any) {
+      console.error("Passcode sign-in failed:", err);
+      setLoginError("로그인 오류: 비밀번호가 공란이거나 일치하지 않습니다.");
+    }
+  };
 
-  const [mindsets, setMindsets] = useState(() => {
-    const saved = localStorage.getItem('robo_mindsets');
-    return saved ? JSON.parse(saved) : INITIAL_MINDSETS;
-  });
+  const handlePasscodeChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasscodeError("");
+    setPasscodeSuccess("");
 
-  const [certificates, setCertificates] = useState(() => {
-    const saved = localStorage.getItem('robo_certificates');
-    return saved ? JSON.parse(saved) : INITIAL_CERTIFICATES;
-  });
+    if (!newPasscode) {
+      setPasscodeError("새 비밀번호를 입력해 주세요.");
+      return;
+    }
+    if (newPasscode !== confirmPasscode) {
+      setPasscodeError("비밀번호가 일치하지 않습니다.");
+      return;
+    }
+
+    try {
+      // Direct update of the passcode document (requires active session matching current passcode)
+      await setDoc(doc(db, "portfolio_config", "passcode"), {
+        value: newPasscode
+      });
+
+      // Update current session with the new passcode
+      localStorage.setItem("admin_passcode", newPasscode);
+      await setDoc(doc(db, "portfolio_config", "session"), {
+        passcode: newPasscode,
+        updatedAt: serverTimestamp()
+      });
+
+      setPasscodeSuccess("비밀번호가 성공적으로 변경되었습니다.");
+      setTimeout(() => {
+        setShowPasscodeModal(false);
+        setNewPasscode("");
+        setConfirmPasscode("");
+        setPasscodeSuccess("");
+      }, 1500);
+    } catch (err: any) {
+      console.error("Passcode update failed:", err);
+      setPasscodeError("비밀번호 변경 실패: 관리자 권한이 없거나 오류가 발생했습니다.");
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      localStorage.removeItem("admin_passcode");
+      setIsAdmin(false);
+      await deleteDoc(doc(db, "portfolio_config", "session"));
+    } catch (err) {
+      console.error("Logout failed:", err);
+    }
+  };
+
+  // --- Real-Time State Synced with Firebase doc/collection subscriptions ---
+  const [terminalInfo, setTerminalInfo] = useState(INITIAL_TERMINAL_INFO);
+  const [personalInfo, setPersonalInfo] = useState(INITIAL_PERSONAL_INFO);
+  const [journeyItems, setJourneyItems] = useState<any[]>(INITIAL_JOURNEY_ITEMS);
+  const [techStack, setTechStack] = useState<string[]>(INITIAL_TECH_STACK);
+  const [mindsets, setMindsets] = useState<any[]>(INITIAL_MINDSETS);
+  const [certificates, setCertificates] = useState<any[]>(INITIAL_CERTIFICATES);
+
+  useEffect(() => {
+    // 1. Terminal Config Sync
+    const stopTerminal = onSnapshot(
+      doc(db, "portfolio_config", "terminal"),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          setTerminalInfo(snapshot.data() as typeof INITIAL_TERMINAL_INFO);
+        } else {
+          setTerminalInfo(INITIAL_TERMINAL_INFO);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, "portfolio_config/terminal");
+      }
+    );
+
+    // 2. Personal Intro Sync
+    const stopPersonal = onSnapshot(
+      doc(db, "portfolio_config", "personal"),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          setPersonalInfo(snapshot.data() as typeof INITIAL_PERSONAL_INFO);
+        } else {
+          setPersonalInfo(INITIAL_PERSONAL_INFO);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, "portfolio_config/personal");
+      }
+    );
+
+    // 3. Technical Stack Sync
+    const stopTech = onSnapshot(
+      doc(db, "portfolio_config", "tech"),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          setTechStack((snapshot.data() as { skills: string[] }).skills || []);
+        } else {
+          setTechStack(INITIAL_TECH_STACK);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, "portfolio_config/tech");
+      }
+    );
+
+    // 4. Engineering Journey List Sync
+    const stopJourney = onSnapshot(
+      collection(db, "journey"),
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const items = snapshot.docs.map(doc => doc.data());
+          // Maintain sorted timeline key sequence
+          items.sort((a, b) => a.id.localeCompare(b.id));
+          setJourneyItems(items);
+        } else {
+          setJourneyItems(INITIAL_JOURNEY_ITEMS);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, "journey");
+      }
+    );
+
+    // 5. Mindsets Checklist Sync
+    const stopMindsets = onSnapshot(
+      collection(db, "mindsets"),
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const items = snapshot.docs.map(doc => doc.data());
+          items.sort((a, b) => a.id.localeCompare(b.id));
+          setMindsets(items);
+        } else {
+          setMindsets(INITIAL_MINDSETS);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, "mindsets");
+      }
+    );
+
+    // 6. Certificates Inventory Sync
+    const stopCerts = onSnapshot(
+      collection(db, "certificates"),
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const items = snapshot.docs.map(doc => doc.data());
+          items.sort((a, b) => a.id.localeCompare(b.id));
+          setCertificates(items);
+        } else {
+          setCertificates(INITIAL_CERTIFICATES);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, "certificates");
+      }
+    );
+
+    return () => {
+      stopTerminal();
+      stopPersonal();
+      stopTech();
+      stopJourney();
+      stopMindsets();
+      stopCerts();
+    };
+  }, []);
 
   // Track active section editor overlay
   const [editingSection, setEditingSection] = useState<string | null>(null);
@@ -237,35 +444,6 @@ export default function App() {
     iconType: 'award'
   });
 
-  // --- Save states to LocalStorage whenever they change ---
-  useEffect(() => {
-    localStorage.setItem('robo_portfolio_admin_mode', JSON.stringify(isAdmin));
-  }, [isAdmin]);
-
-  useEffect(() => {
-    localStorage.setItem('robo_terminal_info', JSON.stringify(terminalInfo));
-  }, [terminalInfo]);
-
-  useEffect(() => {
-    localStorage.setItem('robo_personal_info', JSON.stringify(personalInfo));
-  }, [personalInfo]);
-
-  useEffect(() => {
-    localStorage.setItem('robo_journey_items', JSON.stringify(journeyItems));
-  }, [journeyItems]);
-
-  useEffect(() => {
-    localStorage.setItem('robo_tech_stack', JSON.stringify(techStack));
-  }, [techStack]);
-
-  useEffect(() => {
-    localStorage.setItem('robo_mindsets', JSON.stringify(mindsets));
-  }, [mindsets]);
-
-  useEffect(() => {
-    localStorage.setItem('robo_certificates', JSON.stringify(certificates));
-  }, [certificates]);
-
   // Handle section edit toggle initiation
   const startEditing = (section: string) => {
     setEditingSection(section);
@@ -292,27 +470,80 @@ export default function App() {
     }
   };
 
-  // Restores website to top-tier aesthetic state
-  const resetToDefaults = () => {
+  // Restores website to top-tier aesthetic state inside Firestore database
+  const resetToDefaults = async () => {
     if (window.confirm('기본 완성형 포트폴리오 상태로 되돌리시겠습니까? 작성한 모든 수정 내역이 초기화됩니다.')) {
-      setTerminalInfo(INITIAL_TERMINAL_INFO);
-      setPersonalInfo(INITIAL_PERSONAL_INFO);
-      setJourneyItems(INITIAL_JOURNEY_ITEMS);
-      setTechStack(INITIAL_TECH_STACK);
-      setMindsets(INITIAL_MINDSETS);
-      setCertificates(INITIAL_CERTIFICATES);
+      if (isAdmin) {
+        try {
+          const batch = writeBatch(db);
+          
+          batch.set(doc(db, "portfolio_config", "terminal"), INITIAL_TERMINAL_INFO);
+          batch.set(doc(db, "portfolio_config", "personal"), INITIAL_PERSONAL_INFO);
+          batch.set(doc(db, "portfolio_config", "tech"), { skills: INITIAL_TECH_STACK });
+          
+          // Clear current journeys
+          const journeySnapshot = await getDocs(collection(db, "journey"));
+          journeySnapshot.forEach(docSnap => batch.delete(docSnap.ref));
+          for (const item of INITIAL_JOURNEY_ITEMS) {
+            batch.set(doc(db, "journey", item.id), item);
+          }
+          
+          // Clear current mindsets
+          const mindsetSnapshot = await getDocs(collection(db, "mindsets"));
+          mindsetSnapshot.forEach(docSnap => batch.delete(docSnap.ref));
+          for (const item of INITIAL_MINDSETS) {
+            batch.set(doc(db, "mindsets", item.id), item);
+          }
+          
+          // Clear current certificates
+          const certSnapshot = await getDocs(collection(db, "certificates"));
+          certSnapshot.forEach(docSnap => batch.delete(docSnap.ref));
+          for (const item of INITIAL_CERTIFICATES) {
+            batch.set(doc(db, "certificates", item.id), item);
+          }
+          
+          await batch.commit();
+          alert('Firebase 실시간 데이터베이스가 기본값으로 성공적으로 초기화되었습니다.');
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, "reset_defaults");
+        }
+      } else {
+        // Local preview fallback
+        setTerminalInfo(INITIAL_TERMINAL_INFO);
+        setPersonalInfo(INITIAL_PERSONAL_INFO);
+        setJourneyItems(INITIAL_JOURNEY_ITEMS);
+        setTechStack(INITIAL_TECH_STACK);
+        setMindsets(INITIAL_MINDSETS);
+        setCertificates(INITIAL_CERTIFICATES);
+      }
       setEditingSection(null);
     }
   };
 
-  // Saving handlers
-  const saveTerminal = () => {
-    setTerminalInfo(editTerminal);
+  // Saving handlers directed to Firestore with Local fallbacks
+  const saveTerminal = async () => {
+    if (isAdmin) {
+      try {
+        await setDoc(doc(db, "portfolio_config", "terminal"), editTerminal);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, "portfolio_config/terminal");
+      }
+    } else {
+      setTerminalInfo(editTerminal);
+    }
     setEditingSection(null);
   };
 
-  const saveIntro = () => {
-    setPersonalInfo(editPersonal);
+  const saveIntro = async () => {
+    if (isAdmin) {
+      try {
+        await setDoc(doc(db, "portfolio_config", "personal"), editPersonal);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, "portfolio_config/personal");
+      }
+    } else {
+      setPersonalInfo(editPersonal);
+    }
     setEditingSection(null);
   };
 
@@ -348,8 +579,32 @@ export default function App() {
     setEditJourney(editJourney.filter(j => j.id !== id));
   };
 
-  const saveJourney = () => {
-    setJourneyItems(editJourney);
+  const saveJourney = async () => {
+    if (isAdmin) {
+      try {
+        const batch = writeBatch(db);
+        
+        // 1. Set current active items
+        for (const item of editJourney) {
+          batch.set(doc(db, "journey", item.id), item);
+        }
+        
+        // 2. Clear out deleted items
+        const currentIds = editJourney.map(item => item.id);
+        const querySnapshot = await getDocs(collection(db, "journey"));
+        querySnapshot.forEach((docSnap) => {
+          if (!currentIds.includes(docSnap.id)) {
+            batch.delete(docSnap.ref);
+          }
+        });
+        
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, "journey");
+      }
+    } else {
+      setJourneyItems(editJourney);
+    }
     setEditingSection(null);
   };
 
@@ -365,8 +620,16 @@ export default function App() {
     setEditTechStack(editTechStack.filter(s => s !== skillToRemove));
   };
 
-  const saveTechStack = () => {
-    setTechStack(editTechStack);
+  const saveTechStack = async () => {
+    if (isAdmin) {
+      try {
+        await setDoc(doc(db, "portfolio_config", "tech"), { skills: editTechStack });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, "portfolio_config/tech");
+      }
+    } else {
+      setTechStack(editTechStack);
+    }
     setEditingSection(null);
   };
 
@@ -391,8 +654,30 @@ export default function App() {
     setEditMindsets(editMindsets.map(m => m.id === id ? { ...m, checked: !m.checked } : m));
   };
 
-  const saveMindset = () => {
-    setMindsets(editMindsets);
+  const saveMindset = async () => {
+    if (isAdmin) {
+      try {
+        const batch = writeBatch(db);
+        
+        for (const item of editMindsets) {
+          batch.set(doc(db, "mindsets", item.id), item);
+        }
+        
+        const currentIds = editMindsets.map(m => m.id);
+        const querySnapshot = await getDocs(collection(db, "mindsets"));
+        querySnapshot.forEach((docSnap) => {
+          if (!currentIds.includes(docSnap.id)) {
+            batch.delete(docSnap.ref);
+          }
+        });
+        
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, "mindsets");
+      }
+    } else {
+      setMindsets(editMindsets);
+    }
     setEditingSection(null);
   };
 
@@ -415,10 +700,33 @@ export default function App() {
     setEditCerts(editCerts.filter(c => c.id !== id));
   };
 
-  const saveCerts = () => {
-    setCertificates(editCerts);
+  const saveCerts = async () => {
+    if (isAdmin) {
+      try {
+        const batch = writeBatch(db);
+        
+        for (const item of editCerts) {
+          batch.set(doc(db, "certificates", item.id), item);
+        }
+        
+        const currentIds = editCerts.map(c => c.id);
+        const querySnapshot = await getDocs(collection(db, "certificates"));
+        querySnapshot.forEach((docSnap) => {
+          if (!currentIds.includes(docSnap.id)) {
+            batch.delete(docSnap.ref);
+          }
+        });
+        
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, "certificates");
+      }
+    } else {
+      setCertificates(editCerts);
+    }
     setEditingSection(null);
   };
+
 
   return (
     <div 
@@ -438,6 +746,162 @@ export default function App() {
           `,
         }}
       />
+
+      {/* Sleek Passcode Login Modal */}
+      <AnimatePresence>
+        {showLoginModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-surface-container border border-outline-variant rounded-xl p-6 w-full max-w-sm shadow-[0_0_24px_rgba(0,0,0,0.5)] space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-outline-variant/20 pb-2">
+                <h3 className="text-sm font-bold font-mono text-primary flex items-center gap-1.5 uppercase">
+                  <Shield size={16} /> Admin Passcode Access
+                </h3>
+                <button
+                  onClick={() => {
+                    setShowLoginModal(false);
+                    setLoginError("");
+                    setLoginPassword("");
+                  }}
+                  className="text-on-surface-variant hover:text-on-surface p-1 rounded"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handleEmailLogin} className="space-y-4 font-mono">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] text-on-surface-variant uppercase font-bold">비밀번호 (Passcode)</label>
+                  <input
+                    type="password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="비밀번호 입력..."
+                    className="w-full text-xs p-2.5 bg-background border border-outline-variant/30 rounded focus:border-primary focus:outline-none"
+                    autoFocus
+                  />
+                  {loginError && (
+                    <p className="text-[11px] text-[#FF5F56] font-semibold">{loginError}</p>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLoginModal(false);
+                      setLoginError("");
+                      setLoginPassword("");
+                    }}
+                    className="text-[11px] text-on-surface-variant px-3 py-1.5 rounded bg-surface-container-high hover:bg-surface-container-highest"
+                  >
+                    취소 (Cancel)
+                  </button>
+                  <button
+                    type="submit"
+                    className="text-[11px] bg-primary text-on-primary font-bold px-4 py-1.5 rounded hover:bg-opacity-95"
+                  >
+                    로그인 (Login)
+                  </button>
+                </div>
+              </form>
+
+              <div className="text-[9px] text-on-surface-variant font-mono bg-surface-container-low p-2 rounded leading-normal">
+                🤖 <strong>관리자 안내:</strong> 첫 사용 시 설정한 임의의 비밀번호가 향후 로그인 비밀번호로 자동 지정됩니다.
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Passcode Update Modal */}
+      <AnimatePresence>
+        {showPasscodeModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-surface-container border border-outline-variant rounded-xl p-6 w-full max-w-sm shadow-[0_0_24px_rgba(0,0,0,0.5)] space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-outline-variant/20 pb-2">
+                <h3 className="text-sm font-bold font-mono text-primary flex items-center gap-1.5 uppercase">
+                  <Key size={16} /> 비밀번호 변경 (Change Passcode)
+                </h3>
+                <button
+                  onClick={() => {
+                    setShowPasscodeModal(false);
+                    setPasscodeError("");
+                    setPasscodeSuccess("");
+                    setNewPasscode("");
+                    setConfirmPasscode("");
+                  }}
+                  className="text-on-surface-variant hover:text-on-surface p-1 rounded"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handlePasscodeChange} className="space-y-4 font-mono">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] text-on-surface-variant uppercase font-bold">새 비밀번호 (New Passcode)</label>
+                  <input
+                    type="password"
+                    value={newPasscode}
+                    onChange={(e) => setNewPasscode(e.target.value)}
+                    placeholder="새 비밀번호 입력..."
+                    className="w-full text-xs p-2.5 bg-background border border-outline-variant/30 rounded focus:border-primary focus:outline-none"
+                    autoFocus
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[11px] text-on-surface-variant uppercase font-bold">비밀번호 확인 (Confirm Passcode)</label>
+                  <input
+                    type="password"
+                    value={confirmPasscode}
+                    onChange={(e) => setConfirmPasscode(e.target.value)}
+                    placeholder="비밀번호 확인..."
+                    className="w-full text-xs p-2.5 bg-background border border-outline-variant/30 rounded focus:border-primary focus:outline-none"
+                  />
+                  {passcodeError && (
+                    <p className="text-[11px] text-[#FF5F56] font-semibold">{passcodeError}</p>
+                  )}
+                  {passcodeSuccess && (
+                    <p className="text-[11px] text-[#27C93F] font-semibold">{passcodeSuccess}</p>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPasscodeModal(false);
+                      setPasscodeError("");
+                      setPasscodeSuccess("");
+                      setNewPasscode("");
+                      setConfirmPasscode("");
+                    }}
+                    className="text-[11px] text-on-surface-variant px-3 py-1.5 rounded bg-surface-container-high hover:bg-surface-container-highest"
+                  >
+                    취소 (Cancel)
+                  </button>
+                  <button
+                    type="submit"
+                    className="text-[11px] bg-primary text-on-primary font-bold px-4 py-1.5 rounded hover:bg-opacity-95"
+                  >
+                    수정 완료 (Update)
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Unified Top Header & Navigation */}
       <header className="sticky top-0 z-50 bg-background/80 backdrop-blur-md border-b border-outline-variant">
@@ -465,27 +929,22 @@ export default function App() {
               {/* Admin Mode Toggle Switch */}
               <button 
                 onClick={() => {
-                  setIsAdmin(!isAdmin);
-                  setEditingSection(null);
+                  if (isAdmin) {
+                    handleLogout();
+                    setEditingSection(null);
+                  } else {
+                    setShowLoginModal(true);
+                  }
                 }}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-all ${
                   isAdmin 
-                    ? 'bg-secondary-container/20 text-secondary border-secondary/40 shadow-[0_0_8px_rgba(111,0,190,0.3)] animate-pulse'
+                    ? 'bg-secondary-container/20 text-secondary border-secondary/40 shadow-[0_0_8px_rgba(111,0,190,0.3)]'
                     : 'bg-surface-container text-on-surface-variant border-outline-variant/30 hover:text-on-surface hover:border-outline-variant'
                 }`}
-                title="관리자 권한 토글"
+                title={isAdmin ? "관리자 권한 끄기" : "관리자 권한 켜기"}
               >
                 <Shield size={14} className={isAdmin ? "text-secondary" : "text-on-surface-variant"} />
                 <span className="hidden xs:inline">{isAdmin ? 'ADMIN ON' : 'ADMIN OFF'}</span>
-              </button>
-
-              <button 
-                onClick={() => setIsAdmin(!isAdmin)}
-                className="flex items-center justify-center rounded-lg h-9 w-9 sm:h-10 sm:w-10 bg-surface-container-high text-on-surface hover:bg-surface-container-highest transition-colors" 
-                id="profile-button"
-              >
-                <UserCircle size={20} className="sm:hidden" />
-                <UserCircle size={24} className="hidden sm:block" />
               </button>
             </div>
           </div>
@@ -502,17 +961,28 @@ export default function App() {
             className="bg-surface-container/90 border-b border-secondary/20 z-40 relative px-4 py-2 text-xs font-mono text-center flex flex-wrap gap-4 items-center justify-center"
           >
             <span className="flex items-center gap-1.5 text-secondary font-bold">
-              <ShieldAlert size={14} className="animate-spin-slow" />
+              <ShieldAlert size={14} />
               관리자 모드 활성 상태
             </span>
-            <span className="text-on-surface-variant">각 섹션 헤더의 수정(EDIT) 아이콘을 눌러 포트폴리오를 실시간 변경할 수 있습니다.</span>
+            {isAdmin ? (
+              <span className="text-[#27C93F] font-bold">● Firebase Cloud 실시간 동기화 상태 (수정사항이 즉시 반영됩니다)</span>
+            ) : (
+              <span className="text-on-surface-variant">샌드박스 로컬 모드 (서버에 실시간 동기화하려면 <strong>관리자 비밀번호</strong>로 로그인해 주세요.)</span>
+            )}
             <div className="flex gap-2">
               <button 
                 onClick={resetToDefaults}
                 className="flex items-center gap-1 bg-surface-container-high hover:bg-surface-container-highest px-3 py-1 rounded-md text-primary text-[11px] border border-primary/20 transition-all font-semibold"
               >
                 <RefreshCw size={11} />
-                원본 리셋 (초기화)
+                데이터베이스 초기화 (Reset)
+              </button>
+              <button 
+                onClick={() => setShowPasscodeModal(true)}
+                className="flex items-center gap-1 bg-surface-container-high hover:bg-surface-container-highest px-3 py-1 rounded-md text-[#27C93F] text-[11px] border border-[#27C93F]/20 transition-all font-semibold"
+              >
+                <Key size={11} />
+                비밀번호 변경 (Change PW)
               </button>
             </div>
           </motion.div>

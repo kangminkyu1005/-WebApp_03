@@ -1,0 +1,102 @@
+{
+  "entities": {
+    "TerminalConfig": {
+      "title": "TerminalConfig",
+      "description": "System terminal configuration metrics",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "description": "Current developer role" },
+        "level": { "type": "string", "description": "Developer experience level" },
+        "mission": { "type": "string", "description": "Active developer mission" },
+        "skills": { "type": "string", "description": "Comma-separated or array of user skills" },
+        "status": { "type": "string", "description": "System status message" }
+      },
+      "required": ["role", "level", "mission", "skills", "status"]
+    },
+    "PersonalConfig": {
+      "title": "PersonalConfig",
+      "description": "Central personal profile headline attributes",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Name of the developer" },
+        "title": { "type": "string", "description": "Headline subtitle for the profile" },
+        "bio": { "type": "string", "description": "Bio description details" },
+        "learningStatus": { "type": "string", "description": "Top header level badge info status" }
+      },
+      "required": ["name", "title", "bio", "learningStatus"]
+    },
+    "JourneyItem": {
+      "title": "JourneyItem",
+      "description": "Engineering accomplishment timeline card detail",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique journey ID" },
+        "year": { "type": "string", "description": "Accomplished year text" },
+        "project": { "type": "string", "description": "Project keyword" },
+        "title": { "type": "string", "description": "Accomplishment details line" },
+        "description": { "type": "string", "description": "Detailed explanation text" },
+        "color": { "type": "string", "description": "Color display specifier" },
+        "tags": { "type": "array", "description": "Skills keywords array" }
+      },
+      "required": ["id", "year", "project", "title", "description", "color"]
+    },
+    "TechConfig": {
+      "title": "TechConfig",
+      "description": "Technologies and stacks configured",
+      "type": "object",
+      "properties": {
+        "skills": { "type": "array", "description": "Array of technology tags" }
+      },
+      "required": ["skills"]
+    },
+    "MindsetItem": {
+      "title": "MindsetItem",
+      "description": "Work mindset checkable statement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique mindset ID" },
+        "text": { "type": "string", "description": "Mindset statement content font text" },
+        "checked": { "type": "boolean", "description": "Checklist validation" }
+      },
+      "required": ["id", "text", "checked"]
+    },
+    "CertificateItem": {
+      "title": "CertificateItem",
+      "description": "Licensing metadata of awarded badges",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique certificate ID" },
+        "title": { "type": "string", "description": "Badge title text label" },
+        "level": { "type": "string", "description": "Competency metadata details label" },
+        "iconType": { "type": "string", "description": "Icon class specifier mapping" }
+      },
+      "required": ["id", "title", "level", "iconType"]
+    }
+  },
+  "firestore": {
+    "/portfolio_config/terminal": {
+      "schema": "TerminalConfig",
+      "description": "Hero terminal settings"
+    },
+    "/portfolio_config/personal": {
+      "schema": "PersonalConfig",
+      "description": "Top profile landing headers"
+    },
+    "/portfolio_config/tech": {
+      "schema": "TechConfig",
+      "description": "Technology pill tag lists"
+    },
+    "/journey/{id}": {
+      "schema": "JourneyItem",
+      "description": "Engineering events timeline history cards"
+    },
+    "/mindsets/{id}": {
+      "schema": "MindsetItem",
+      "description": "Interactive checklist of portfolio mindsets"
+    },
+    "/certificates/{id}": {
+      "schema": "CertificateItem",
+      "description": "Certified badge accomplishments list"
+    }
+  }
+}

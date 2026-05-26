@@ -301,12 +301,30 @@ export default function App() {
   };
 
   // --- Real-Time State Synced with Firebase doc/collection subscriptions ---
-  const [terminalInfo, setTerminalInfo] = useState(INITIAL_TERMINAL_INFO);
-  const [personalInfo, setPersonalInfo] = useState(INITIAL_PERSONAL_INFO);
-  const [journeyItems, setJourneyItems] = useState<any[]>(INITIAL_JOURNEY_ITEMS);
-  const [techStack, setTechStack] = useState<string[]>(INITIAL_TECH_STACK);
-  const [mindsets, setMindsets] = useState<any[]>(INITIAL_MINDSETS);
-  const [certificates, setCertificates] = useState<any[]>(INITIAL_CERTIFICATES);
+  const [terminalInfo, setTerminalInfo] = useState(() => {
+    const cached = localStorage.getItem('portfolio_terminal');
+    return cached ? JSON.parse(cached) : INITIAL_TERMINAL_INFO;
+  });
+  const [personalInfo, setPersonalInfo] = useState(() => {
+    const cached = localStorage.getItem('portfolio_personal');
+    return cached ? JSON.parse(cached) : INITIAL_PERSONAL_INFO;
+  });
+  const [journeyItems, setJourneyItems] = useState<any[]>(() => {
+    const cached = localStorage.getItem('portfolio_journey');
+    return cached ? JSON.parse(cached) : INITIAL_JOURNEY_ITEMS;
+  });
+  const [techStack, setTechStack] = useState<string[]>(() => {
+    const cached = localStorage.getItem('portfolio_tech');
+    return cached ? JSON.parse(cached) : INITIAL_TECH_STACK;
+  });
+  const [mindsets, setMindsets] = useState<any[]>(() => {
+    const cached = localStorage.getItem('portfolio_mindsets');
+    return cached ? JSON.parse(cached) : INITIAL_MINDSETS;
+  });
+  const [certificates, setCertificates] = useState<any[]>(() => {
+    const cached = localStorage.getItem('portfolio_certs');
+    return cached ? JSON.parse(cached) : INITIAL_CERTIFICATES;
+  });
 
   useEffect(() => {
     // 1. Terminal Config Sync
@@ -314,9 +332,12 @@ export default function App() {
       doc(db, "portfolio_config", "terminal"),
       (snapshot) => {
         if (snapshot.exists()) {
-          setTerminalInfo(snapshot.data() as typeof INITIAL_TERMINAL_INFO);
+          const data = snapshot.data() as typeof INITIAL_TERMINAL_INFO;
+          setTerminalInfo(data);
+          localStorage.setItem('portfolio_terminal', JSON.stringify(data));
         } else {
           setTerminalInfo(INITIAL_TERMINAL_INFO);
+          localStorage.setItem('portfolio_terminal', JSON.stringify(INITIAL_TERMINAL_INFO));
         }
       },
       (error) => {
@@ -329,9 +350,12 @@ export default function App() {
       doc(db, "portfolio_config", "personal"),
       (snapshot) => {
         if (snapshot.exists()) {
-          setPersonalInfo(snapshot.data() as typeof INITIAL_PERSONAL_INFO);
+          const data = snapshot.data() as typeof INITIAL_PERSONAL_INFO;
+          setPersonalInfo(data);
+          localStorage.setItem('portfolio_personal', JSON.stringify(data));
         } else {
           setPersonalInfo(INITIAL_PERSONAL_INFO);
+          localStorage.setItem('portfolio_personal', JSON.stringify(INITIAL_PERSONAL_INFO));
         }
       },
       (error) => {
@@ -344,9 +368,12 @@ export default function App() {
       doc(db, "portfolio_config", "tech"),
       (snapshot) => {
         if (snapshot.exists()) {
-          setTechStack((snapshot.data() as { skills: string[] }).skills || []);
+          const skills = (snapshot.data() as { skills: string[] }).skills || [];
+          setTechStack(skills);
+          localStorage.setItem('portfolio_tech', JSON.stringify(skills));
         } else {
           setTechStack(INITIAL_TECH_STACK);
+          localStorage.setItem('portfolio_tech', JSON.stringify(INITIAL_TECH_STACK));
         }
       },
       (error) => {
@@ -363,8 +390,10 @@ export default function App() {
           // Maintain sorted timeline key sequence
           items.sort((a, b) => a.id.localeCompare(b.id));
           setJourneyItems(items);
+          localStorage.setItem('portfolio_journey', JSON.stringify(items));
         } else {
           setJourneyItems(INITIAL_JOURNEY_ITEMS);
+          localStorage.setItem('portfolio_journey', JSON.stringify(INITIAL_JOURNEY_ITEMS));
         }
       },
       (error) => {
@@ -380,8 +409,10 @@ export default function App() {
           const items = snapshot.docs.map(doc => doc.data());
           items.sort((a, b) => a.id.localeCompare(b.id));
           setMindsets(items);
+          localStorage.setItem('portfolio_mindsets', JSON.stringify(items));
         } else {
           setMindsets(INITIAL_MINDSETS);
+          localStorage.setItem('portfolio_mindsets', JSON.stringify(INITIAL_MINDSETS));
         }
       },
       (error) => {
@@ -397,8 +428,10 @@ export default function App() {
           const items = snapshot.docs.map(doc => doc.data());
           items.sort((a, b) => a.id.localeCompare(b.id));
           setCertificates(items);
+          localStorage.setItem('portfolio_certs', JSON.stringify(items));
         } else {
           setCertificates(INITIAL_CERTIFICATES);
+          localStorage.setItem('portfolio_certs', JSON.stringify(INITIAL_CERTIFICATES));
         }
       },
       (error) => {
@@ -515,6 +548,13 @@ export default function App() {
         setTechStack(INITIAL_TECH_STACK);
         setMindsets(INITIAL_MINDSETS);
         setCertificates(INITIAL_CERTIFICATES);
+
+        localStorage.setItem('portfolio_terminal', JSON.stringify(INITIAL_TERMINAL_INFO));
+        localStorage.setItem('portfolio_personal', JSON.stringify(INITIAL_PERSONAL_INFO));
+        localStorage.setItem('portfolio_journey', JSON.stringify(INITIAL_JOURNEY_ITEMS));
+        localStorage.setItem('portfolio_tech', JSON.stringify(INITIAL_TECH_STACK));
+        localStorage.setItem('portfolio_mindsets', JSON.stringify(INITIAL_MINDSETS));
+        localStorage.setItem('portfolio_certs', JSON.stringify(INITIAL_CERTIFICATES));
       }
       setEditingSection(null);
     }
@@ -530,6 +570,7 @@ export default function App() {
       }
     } else {
       setTerminalInfo(editTerminal);
+      localStorage.setItem('portfolio_terminal', JSON.stringify(editTerminal));
     }
     setEditingSection(null);
   };
@@ -543,6 +584,7 @@ export default function App() {
       }
     } else {
       setPersonalInfo(editPersonal);
+      localStorage.setItem('portfolio_personal', JSON.stringify(editPersonal));
     }
     setEditingSection(null);
   };
@@ -604,6 +646,7 @@ export default function App() {
       }
     } else {
       setJourneyItems(editJourney);
+      localStorage.setItem('portfolio_journey', JSON.stringify(editJourney));
     }
     setEditingSection(null);
   };
@@ -629,6 +672,7 @@ export default function App() {
       }
     } else {
       setTechStack(editTechStack);
+      localStorage.setItem('portfolio_tech', JSON.stringify(editTechStack));
     }
     setEditingSection(null);
   };
@@ -677,6 +721,7 @@ export default function App() {
       }
     } else {
       setMindsets(editMindsets);
+      localStorage.setItem('portfolio_mindsets', JSON.stringify(editMindsets));
     }
     setEditingSection(null);
   };
@@ -723,6 +768,7 @@ export default function App() {
       }
     } else {
       setCertificates(editCerts);
+      localStorage.setItem('portfolio_certs', JSON.stringify(editCerts));
     }
     setEditingSection(null);
   };
